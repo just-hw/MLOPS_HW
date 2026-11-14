@@ -1,34 +1,74 @@
-# Стек ДЗ: Triton + vLLM + gateway + Prometheus + node-exporter — СКЕЛЕТ.
-# Сервисы triton/vllm/gateway допишите сами (# TODO). Обе модели делят один GPU.
+# Triton and vLLM share one NVIDIA GPU on the inference host.
 name: hw-realtime-inference
 
 services:
   triton:
-    # TODO: image — Triton 24.06 через зеркало NGC по digest (см. ЗАДАНИЕ.md, раздел 2),
-    #       command (tritonserver --model-repository=/models, загрузить
-    #       только модель варианта ${CV_MODEL}, метрики на :8002 вкл. GPU-метрики),
-    #       проброс GPU (deploy.resources.reservations.devices, driver nvidia).
+    image: nvcr.nju.edu.cn/nvidia/tritonserver@sha256:153d3158d96346bc50df7fa6e1c3a96d6dc638249072be20ebbbcae07b8505ca
+    platform: linux/amd64
+    command:
+      - tritonserver
+      - --model-repository=/models
+      - --model-control-mode=explicit
+      - --load-model=${CV_MODEL:?Set CV_MODEL in .env}
+      - --allow-metrics=true
+      - --allow-gpu-metrics=true
     volumes:
-      - ./model_repository:/models
+      - ./model_repository:/models:ro
     ports:
-      - "8002:8002"
+      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:8002:8002"
     shm_size: "2gb"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
     restart: unless-stopped
 
   vllm:
-    # TODO: image (vLLM — закрепите версию, не latest), command (--model,
-    #       --served-model-name ${LLM_MODEL}, --gpu-memory-utilization, --max-model-len), проброс GPU.
+    image: vllm/vllm-openai:v0.33.0
+    platform: linux/amd64
+    command:
+      - --model
+      - Qwen/Qwen2.5-1.5B-Instruct
+      - --served-model-name
+      - ${LLM_MODEL:?Set LLM_MODEL in .env}
+      - --gpu-memory-utilization
+      - "${VLLM_GPU_MEMORY_UTILIZATION:-0.75}"
+      - --max-model-len
+      - "${VLLM_MAX_MODEL_LEN:-2048}"
+      - --max-num-seqs
+      - "${VLLM_MAX_NUM_SEQS:-24}"
     environment:
-      - HUGGING_FACE_HUB_TOKEN=${HF_TOKEN:-}
+      HF_TOKEN: ${HF_TOKEN:-}
     volumes:
       - hf_cache:/root/.cache/huggingface
     ipc: host
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
     restart: unless-stopped
 
   gateway:
     build: ./gateway
-    # TODO: environment — JWT_SECRET (обязателен), CV_MODEL, TRITON_URL, VLLM_URL, адреса
-    #       метрик, GPU_NAME, данные студента. Порт наружу (внутри 8080).
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      STUDENT_NAME: ${STUDENT_NAME:?Set STUDENT_NAME in .env}
+      STUDENT_EMAIL: ${STUDENT_EMAIL:?Set STUDENT_EMAIL in .env}
+      CV_MODEL: ${CV_MODEL:?Set CV_MODEL in .env}
+      LLM_MODEL: ${LLM_MODEL:?Set LLM_MODEL in .env}
+      GPU_NAME: ${GPU_NAME:?Set GPU_NAME to the NVIDIA GPU name}
+      TRITON_URL: http://triton:8000
+      VLLM_URL: http://vllm:8000/v1
+      TRITON_METRICS_URL: http://triton:8002/metrics
+      VLLM_METRICS_URL: http://vllm:8000/metrics
+      NODE_METRICS_URL: http://node-exporter:9100/metrics
     ports:
       - "${GATEWAY_PORT:-8080}:8080"
     depends_on:
@@ -42,13 +82,13 @@ services:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     restart: unless-stopped
 
   node-exporter:
     image: prom/node-exporter:v1.8.1
     ports:
-      - "9100:9100"
+      - "127.0.0.1:9100:9100"
     restart: unless-stopped
 
 volumes:
