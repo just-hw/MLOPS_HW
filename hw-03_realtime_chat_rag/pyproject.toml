@@ -1,0 +1,18 @@
+[project]
+name = "nimbusdesk"
+version = "0.1.0"
+description = "Учебный агент поддержки NimbusDesk"
+requires-python = ">=3.13,<3.15"
+dependencies = [
+    "SQLAlchemy==2.1.10",
+    "langgraph==1.3.3",
+    "fastapi==0.168.1",
+    "psycopg[binary]==3.3.10",
+    "uvicorn==0.57.0",
+]
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.uv]
+package = false

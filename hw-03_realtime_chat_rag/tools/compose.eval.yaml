@@ -1,0 +1,3 @@
+services:
+  agent:
+    pull_policy: never

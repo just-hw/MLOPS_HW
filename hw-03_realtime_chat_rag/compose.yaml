@@ -1,0 +1,66 @@
+name: nimbusdesk-hw03
+
+x-app: &app
+  image: nimbusdesk-hw03-app:0.1.0
+  env_file: .env
+
+x-http-health: &http-health
+  test: ["CMD", "/app/.venv/bin/python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
+  interval: 3s
+  timeout: 3s
+  retries: 20
+
+services:
+  db:
+    image: postgres:17.12-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+    environment:
+      POSTGRES_DB: ${PGDATABASE:?run make env first}
+      POSTGRES_USER: ${PGUSER:?run make env first}
+      POSTGRES_PASSWORD: ${PGPASSWORD:?run make env first}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  qdrant:
+    image: qdrant/qdrant:v1.20.4@sha256:82ffd84c4e2fff9634e7d2ef1e48c17f397585e0f96e6d90362b95c89d8e6439
+    volumes:
+      - qdrant:/qdrant/storage
+  domain:
+    <<: *app
+    command: ["-m", "uvicorn", "nimbusdesk.api:app", "--host", "0.0.0.0"]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck: *http-health
+  agent:
+    <<: *app
+    build: .
+    command: ["-m", "uvicorn", "agent.api:app", "--host", "0.0.0.0"]
+    ports:
+      - "127.0.0.1:${NIMBUS_PORT:-8043}:8000"
+    depends_on:
+      domain:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+    healthcheck: *http-health
+  frontend:
+    profiles: [web]
+    image: nimbusdesk-hw03-frontend:0.1.0
+    build: ./frontend
+    environment:
+      NIMBUS_API_URL: http://agent:8000
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      agent:
+        condition: service_healthy
+    healthcheck:
+      <<: *http-health
+      test: ["CMD", "/app/.venv/bin/python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8501/_stcore/health', timeout=2).close()"]
+volumes:
+  db:
+  qdrant:
